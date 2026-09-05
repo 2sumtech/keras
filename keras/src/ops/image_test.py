@@ -1236,9 +1236,9 @@ def gaussian_blur_np(
             return kernel1d / np.sum(kernel1d)
 
         def _get_gaussian_kernel2d(size, sigma):
-            kernel1d_x = _get_gaussian_kernel1d(size[0], sigma[0])
-            kernel1d_y = _get_gaussian_kernel1d(size[1], sigma[1])
-            return np.outer(kernel1d_y, kernel1d_x)
+            kernel1d_h = _get_gaussian_kernel1d(size[0], sigma[0])
+            kernel1d_w = _get_gaussian_kernel1d(size[1], sigma[1])
+            return np.outer(kernel1d_h, kernel1d_w)
 
         kernel = _get_gaussian_kernel2d(kernel_size, sigma)
         kernel = kernel[:, :, np.newaxis]
@@ -2511,13 +2511,6 @@ class ImageOpsCorrectnessTest(testing.TestCase):
 
     def test_gaussian_blur_even_kernel_size(self):
         """Test gaussian_blur with even kernel sizes"""
-        # This test is specific to the numpy backend fix
-        if backend.backend() != "numpy":
-            self.skipTest(
-                "Test is specific to numpy backend, current backend: "
-                f"{backend.backend()}"
-            )
-
         backend.set_image_data_format("channels_last")
         np.random.seed(42)
         x = np.random.uniform(size=(32, 32, 3)).astype("float32")
@@ -2565,6 +2558,51 @@ class ImageOpsCorrectnessTest(testing.TestCase):
         self.assertEqual(tuple(out.shape), (3, 32, 32))
         self.assertEqual(tuple(out.shape), tuple(ref_out.shape))
         self.assertAllClose(out, ref_out, atol=1e-2, rtol=1e-2)
+
+    def test_gaussian_blur_non_square_kernel(self):
+        # `kernel_size` and `sigma` are documented as `(height, width)`, so a
+        # non-square kernel must blur the two spatial axes by different
+        # amounts, identically on every backend.
+        backend.set_image_data_format("channels_last")
+        np.random.seed(42)
+        kernel_size = np.array([3, 7])
+        sigma = np.array([1.0, 2.0]).astype("float32")
+
+        x = np.random.uniform(size=(16, 16, 3)).astype("float32")
+        out = kimage.gaussian_blur(
+            x,
+            kernel_size,
+            sigma,
+            data_format="channels_last",
+        )
+        ref_out = gaussian_blur_np(
+            x,
+            kernel_size,
+            sigma,
+            data_format="channels_last",
+        )
+
+        self.assertEqual(tuple(out.shape), (16, 16, 3))
+        self.assertAllClose(out, ref_out, atol=1e-2, rtol=1e-2)
+
+        # Blurring an impulse reproduces the kernel itself, so the extent of
+        # the non-zero response pins down the kernel orientation.
+        impulse = np.zeros((11, 11, 1), dtype="float32")
+        impulse[5, 5, 0] = 1.0
+        response = backend.convert_to_numpy(
+            kimage.gaussian_blur(
+                impulse,
+                kernel_size,
+                sigma,
+                data_format="channels_last",
+            )
+        )[:, :, 0]
+
+        non_zero = np.argwhere(np.abs(response) > 1e-6)
+        height_extent = non_zero[:, 0].max() - non_zero[:, 0].min() + 1
+        width_extent = non_zero[:, 1].max() - non_zero[:, 1].min() + 1
+        self.assertEqual(height_extent, kernel_size[0])
+        self.assertEqual(width_extent, kernel_size[1])
 
     def test_gaussian_blur_default_data_format(self):
         # Omitting `data_format` must behave exactly like passing the
