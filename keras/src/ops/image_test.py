@@ -1782,6 +1782,29 @@ class ImageOpsCorrectnessTest(testing.TestCase):
         )(x)
         self.assertAllClose(out, ref_out, atol=1e-4)
 
+    def test_resize_nearest_non_integer_scale(self):
+        # Regression test: the resized/original size ratio here is not an
+        # integer, so the sampled source pixel depends on the rounding rule
+        # used for the source coordinate. `tf.image.resize` (and every other
+        # backend) floors it.
+        x = np.arange(8 * 8, dtype="float32").reshape(8, 8, 1)
+        for size in [(3, 3), (3, 5), (10, 3)]:
+            out = kimage.resize(x, size=size, interpolation="nearest")
+            ref_out = tf.image.resize(x, size=size, method="nearest")
+            self.assertEqual(tuple(out.shape), tuple(ref_out.shape))
+            self.assertAllClose(out, ref_out)
+
+        # Test channels_first
+        backend.set_image_data_format("channels_first")
+        x = np.arange(8 * 8, dtype="float32").reshape(1, 8, 8)
+        out = kimage.resize(x, size=(3, 3), interpolation="nearest")
+        ref_out = tf.image.resize(
+            np.transpose(x, [1, 2, 0]), size=(3, 3), method="nearest"
+        )
+        ref_out = tf.transpose(ref_out, [2, 0, 1])
+        self.assertEqual(tuple(out.shape), tuple(ref_out.shape))
+        self.assertAllClose(out, ref_out)
+
     def test_resize_uint8_round(self):
         x = np.array([0, 1, 254, 255], dtype="uint8").reshape(1, 2, 2, 1)
         expected = np.array(

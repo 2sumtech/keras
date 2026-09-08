@@ -498,7 +498,10 @@ def resize(
         interpolate_kwargs["coordinate_transformation_mode"] = (
             "tf_half_pixel_for_nn"
         )
-        interpolate_kwargs["nearest_mode"] = "simple"
+        # `simple` rounds the source coordinate up when downsampling, which
+        # shifts the sampled pixels compared to the other backends. All other
+        # backends floor the coordinate, so use `floor` here as well.
+        interpolate_kwargs["nearest_mode"] = "floor"
     elif interpolation == "bicubic":
         interpolate_kwargs["coordinate_transformation_mode"] = "half_pixel"
         interpolate_kwargs["cube_coeff"] = -0.5
