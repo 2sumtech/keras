@@ -95,6 +95,21 @@ class EpochIterator:
             stacklevel=2,
         )
 
+    def _can_restart_iterator(self):
+        """Whether an exhausted input can be restarted mid-epoch.
+
+        Only when the caller set `steps_per_epoch` (so the epoch length is
+        decoupled from the input length) and the input holds at least one
+        full epoch worth of batches. An input that is shorter than
+        `steps_per_epoch` in total is the genuine "ran out of data" case and
+        still warns instead of cycling over the same batches within an epoch.
+        """
+        return (
+            self.steps_per_epoch is not None
+            and self._num_batches is not None
+            and self._num_batches >= self.steps_per_epoch
+        )
+
     def reset(self):
         self._current_iterator = None
         self._num_batches = self.data_adapter.num_batches
@@ -112,9 +127,16 @@ class EpochIterator:
                 self._steps_seen = 0
             for step in range(0, steps_per_epoch, self.steps_per_execution):
                 if self._num_batches and self._steps_seen >= self._num_batches:
-                    if self.steps_per_epoch:
-                        self._interrupted_warning()
-                    break
+                    if self._can_restart_iterator():
+                        # `steps_per_epoch` defines the length of an epoch, so
+                        # a finite input that runs out in the middle of one is
+                        # restarted right away and the epoch keeps going.
+                        self._current_iterator = iter(self._get_iterator())
+                        self._steps_seen = 0
+                    else:
+                        if self.steps_per_epoch:
+                            self._interrupted_warning()
+                        break
                 self._steps_seen += self.steps_per_execution
                 yield (
                     step,

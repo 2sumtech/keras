@@ -83,6 +83,63 @@ class TestEpochIterator(testing.TestCase):
             [w for w in raised if "ran out of data" in str(w.message)]
         )
 
+    @parameterized.named_parameters(
+        [("array", "array"), ("py_dataset", "py_dataset"), ("tfdata", "tfdata")]
+    )
+    def test_steps_per_epoch_with_finite_input(self, input_type):
+        # `steps_per_epoch` defines the length of an epoch, so an input that
+        # runs out in the middle of one is restarted and the epoch keeps
+        # going, instead of ending early.
+        batch_size = 8
+        num_batches = 10
+        steps_per_epoch = 4
+        num_epochs = 5
+        dataset_size = batch_size * num_batches
+        x = np.arange(dataset_size).reshape((dataset_size, 1))
+        y = x * 2
+
+        if input_type == "array":
+            iterator = epoch_iterator.EpochIterator(
+                x=x,
+                y=y,
+                batch_size=batch_size,
+                steps_per_epoch=steps_per_epoch,
+            )
+        elif input_type == "py_dataset":
+
+            class ExamplePyDataset(data_adapters.py_dataset_adapter.PyDataset):
+                def __len__(self):
+                    return num_batches
+
+                def __getitem__(self, index):
+                    start = index * batch_size
+                    stop = start + batch_size
+                    return x[start:stop], y[start:stop]
+
+            iterator = epoch_iterator.EpochIterator(
+                x=ExamplePyDataset(), steps_per_epoch=steps_per_epoch
+            )
+        else:
+            ds = tf.data.Dataset.from_tensor_slices((x, y)).batch(batch_size)
+            iterator = epoch_iterator.EpochIterator(
+                x=ds, steps_per_epoch=steps_per_epoch
+            )
+
+        steps_per_epoch_seen = []
+        with warnings.catch_warnings(record=True) as raised:
+            warnings.simplefilter("always")
+            for _ in range(num_epochs):
+                steps_seen = []
+                for step, _, _ in iterator:
+                    steps_seen.append(step)
+                steps_per_epoch_seen.append(len(steps_seen))
+                self.assertEqual(steps_seen, list(range(steps_per_epoch)))
+
+        self.assertEqual(steps_per_epoch_seen, [steps_per_epoch] * num_epochs)
+        self.assertEmpty(
+            [w for w in raised if "ran out of data" in str(w.message)]
+        )
+
     def test_unsupported_y_arg_tfdata(self):
         with self.assertRaisesRegex(ValueError, "`y` should not be passed"):
             x = tf.data.Dataset.from_tensor_slices(np.random.random((100, 16)))

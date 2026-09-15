@@ -533,6 +533,45 @@ class TestTrainer(testing.TestCase):
             atol=1.0,  # TODO: results vary across backends
         )
 
+    @pytest.mark.requires_trainable_backend
+    def test_fit_with_steps_per_epoch_runs_full_epochs(self):
+        # `steps_per_epoch` defines the length of an epoch, so every epoch
+        # must run exactly `steps_per_epoch` steps, even when the input holds
+        # a number of batches that is not a multiple of it.
+        class StepCounter(Callback):
+            def __init__(self):
+                self.steps_per_epoch = []
+
+            def on_epoch_begin(self, epoch, logs=None):
+                self.steps_per_epoch.append(0)
+
+            def on_train_batch_end(self, batch, logs=None):
+                self.steps_per_epoch[-1] += 1
+
+        epochs = 5
+        batch_size = 10
+        steps_per_epoch = 4
+        dataset_size = batch_size * 10
+        x = np.ones((dataset_size, 4))
+        y = np.zeros((dataset_size, 3))
+
+        model = ExampleModel(units=3)
+        model.compile(
+            optimizer=optimizers.SGD(), loss=losses.MeanSquaredError()
+        )
+        counter = StepCounter()
+        model.fit(
+            x,
+            y,
+            batch_size=batch_size,
+            steps_per_epoch=steps_per_epoch,
+            epochs=epochs,
+            callbacks=[counter],
+            verbose=0,
+        )
+        self.assertEqual(counter.steps_per_epoch, [steps_per_epoch] * epochs)
+        self.assertEqual(sum(counter.steps_per_epoch), steps_per_epoch * epochs)
+
     @parameterized.named_parameters(
         [
             {
@@ -1344,25 +1383,13 @@ class TestTrainer(testing.TestCase):
             callbacks=[step_observer],
             verbose=0,
         )
-        if steps_per_epoch_test != "not_match_too_low":
-            training_batch_count = (
-                epochs
-                * min(steps_per_epoch, num_batches)
-                // steps_per_execution
-            )
-        else:
-            complete_epochs = (num_batches // steps_per_execution) // (
-                steps_per_epoch // steps_per_execution
-            )
-            remaining_steps = (num_batches // steps_per_execution) % (
-                steps_per_epoch // steps_per_execution
-            )
-            steps_cycles = [
-                complete_epochs * steps_per_epoch // steps_per_execution,
-                remaining_steps,
-            ] * epochs
-            steps_per_epochs = steps_cycles[:epochs]
-            training_batch_count = sum(steps_per_epochs)
+        # Every epoch runs `steps_per_epoch` steps, rounded up to a whole
+        # number of executions, unless the input holds fewer batches than
+        # that in total.
+        batches_per_epoch = min(steps_per_epoch, num_batches)
+        training_batch_count = epochs * -(
+            -batches_per_epoch // steps_per_execution
+        )
 
         self.assertEqual(step_observer.begin_count, training_batch_count)
         self.assertEqual(step_observer.end_count, step_observer.begin_count)
@@ -1371,7 +1398,14 @@ class TestTrainer(testing.TestCase):
             step_observer.epoch_end_count, step_observer.epoch_begin_count
         )
 
-        if steps_per_epoch_test != "not_match_too_low":
+        # `match_multi_epoch` is excluded because its `steps_per_epoch` is not
+        # a multiple of `steps_per_execution`: each epoch is rounded up to a
+        # whole execution, so the run covers more batches than a plain pass
+        # over the data.
+        if steps_per_epoch_test in (
+            "match_one_epoch",
+            "not_match_but_high_enough",
+        ):
             model_2 = ExampleModel(units=1)
             model_2.compile(
                 loss="mse",
@@ -1383,19 +1417,11 @@ class TestTrainer(testing.TestCase):
             )
             step_observer_2 = StepObserver()
 
-            if steps_per_epoch_test in (
-                "not_match_but_high_enough",
-                "match_one_epoch",
-            ):
-                model_2_epochs = epochs
-            else:
-                model_2_epochs = 1
-
             model_2.fit(
                 x=x,
                 y=y,
                 batch_size=batch_size,
-                epochs=model_2_epochs,
+                epochs=epochs,
                 callbacks=[step_observer_2],
                 verbose=0,
             )
@@ -1461,17 +1487,9 @@ class TestTrainer(testing.TestCase):
             callbacks=[step_observer],
             verbose=0,
         )
-        if steps_per_epoch_test != "not_match_too_low":
-            training_batch_count = epochs * min(steps_per_epoch, num_batches)
-        else:
-            complete_epochs = num_batches // steps_per_epoch
-            remaining_steps = num_batches % steps_per_epoch
-            steps_cycles = [
-                complete_epochs * steps_per_epoch,
-                remaining_steps,
-            ] * epochs
-            steps_per_epochs = steps_cycles[:epochs]
-            training_batch_count = sum(steps_per_epochs)
+        # Every epoch runs `steps_per_epoch` steps, unless the input holds
+        # fewer batches than that in total.
+        training_batch_count = epochs * min(steps_per_epoch, num_batches)
 
         self.assertEqual(step_observer.begin_count, training_batch_count)
         self.assertEqual(step_observer.end_count, step_observer.begin_count)
