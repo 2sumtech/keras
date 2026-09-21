@@ -13,6 +13,7 @@ from keras.src.api_export import keras_export
 from keras.src.backend import KerasTensor
 from keras.src.backend import distribution_lib
 from keras.src.backend.common import global_state
+from keras.src.backend.config import backend
 
 DEFAULT_BATCH_DIM_NAME = "batch"
 GLOBAL_ATTRIBUTE_NAME = "distribution"
@@ -59,6 +60,61 @@ def get_device_count(device_type=None):
         int: The total number of devices for the specified type.
     """
     return distribution_lib.get_device_count(device_type=device_type)
+
+
+@keras_export("keras.distribution.get_memory_info")
+def get_memory_info(device_id=0):
+    """Returns the memory usage of an accelerator device.
+
+    This is the backend-agnostic equivalent of
+    `tf.config.experimental.get_memory_info`: it reports the memory
+    currently allocated by the backend allocator, as well as the peak
+    amount allocated since the start of the program.
+
+    Only accelerator devices (GPU/TPU) are supported. CPU-only setups raise
+    a `NotImplementedError`, since the backends do not expose an
+    allocator-level memory counter for the host.
+
+    Args:
+        device_id: int, the index of the accelerator device to query,
+            matching the index of the device in
+            `keras.distribution.list_devices()`. Defaults to `0`.
+
+    Returns:
+        A dict with the following keys, both in bytes:
+
+        - `"current"`: int, the memory currently in use.
+        - `"peak"`: int, the peak memory in use since the start of the
+            program.
+
+    Raises:
+        NotImplementedError: if the current backend or the available devices
+            do not expose memory statistics.
+
+    Example:
+
+    ```python
+    >>> keras.distribution.get_memory_info()
+    {'current': 1234567, 'peak': 7654321}
+    ```
+    """
+    if isinstance(device_id, bool) or not isinstance(device_id, int):
+        raise ValueError(
+            "Argument `device_id` must be an int. "
+            f"Received: device_id={device_id}"
+        )
+    if device_id < 0:
+        raise ValueError(
+            "Argument `device_id` must be non-negative. "
+            f"Received: device_id={device_id}"
+        )
+    if distribution_lib is None:
+        raise NotImplementedError(
+            "`get_memory_info` is not supported with the "
+            f"'{backend()}' backend. It is only available with the "
+            "'tensorflow', 'jax' and 'torch' backends."
+        )
+    return distribution_lib.get_memory_info(device_id)
 
 
 @keras_export("keras.distribution.initialize")

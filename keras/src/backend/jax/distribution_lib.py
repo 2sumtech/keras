@@ -221,3 +221,39 @@ def _to_backend_layout(tensor_layout):
     partition_spec = jax.sharding.PartitionSpec(*tensor_layout.axes)
     jax_mesh = tensor_layout.device_mesh.backend_mesh
     return jax.sharding.NamedSharding(jax_mesh, partition_spec)
+
+
+def get_memory_info(device_id=0):
+    """Return the memory usage of a GPU/TPU device.
+
+    Args:
+        device_id: int, the index of the accelerator device to query.
+
+    Returns:
+        A dict with the `"current"` and `"peak"` memory usage in bytes.
+    """
+    devices = [
+        device for device in jax.local_devices() if device.platform != "cpu"
+    ]
+    if not devices:
+        raise NotImplementedError(
+            "`get_memory_info` requires a GPU or TPU device, but the JAX "
+            "backend did not find any. JAX does not report memory usage "
+            "for CPU devices."
+        )
+    if device_id >= len(devices):
+        raise ValueError(
+            f"Argument `device_id` must be lower than the number of "
+            f"available devices ({len(devices)}). "
+            f"Received: device_id={device_id}"
+        )
+    stats = devices[device_id].memory_stats()
+    if stats is None:
+        raise NotImplementedError(
+            "`get_memory_info` is not supported by the JAX device "
+            f"'{devices[device_id]}', which does not report memory stats."
+        )
+    return {
+        "current": int(stats["bytes_in_use"]),
+        "peak": int(stats.get("peak_bytes_in_use", stats["bytes_in_use"])),
+    }

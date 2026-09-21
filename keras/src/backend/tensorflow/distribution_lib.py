@@ -85,3 +85,31 @@ def _to_backend_layout(tensor_layout):
     ]
     dtensor_mesh = tensor_layout.device_mesh.backend_mesh
     return dtensor.Layout(sharding_specs=sharding_specs, mesh=dtensor_mesh)
+
+
+def get_memory_info(device_id=0):
+    """Return the memory usage of a GPU/TPU device.
+
+    Args:
+        device_id: int, the index of the accelerator device to query.
+
+    Returns:
+        A dict with the `"current"` and `"peak"` memory usage in bytes.
+    """
+    devices = tf.config.list_logical_devices("TPU") or (
+        tf.config.list_logical_devices("GPU")
+    )
+    if not devices:
+        raise NotImplementedError(
+            "`get_memory_info` requires a GPU or TPU device, but the "
+            "TensorFlow backend did not find any. TensorFlow does not "
+            "report memory usage for CPU devices."
+        )
+    if device_id >= len(devices):
+        raise ValueError(
+            f"Argument `device_id` must be lower than the number of "
+            f"available devices ({len(devices)}). "
+            f"Received: device_id={device_id}"
+        )
+    info = tf.config.experimental.get_memory_info(devices[device_id].name)
+    return {"current": int(info["current"]), "peak": int(info["peak"])}

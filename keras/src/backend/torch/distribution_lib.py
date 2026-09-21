@@ -323,3 +323,44 @@ class DTensorLayout:
     def __init__(self, device_mesh, placements):
         self.device_mesh = device_mesh
         self.placements = placements
+
+
+def get_memory_info(device_id=0):
+    """Return the memory usage of a CUDA or MPS device.
+
+    Args:
+        device_id: int, the index of the accelerator device to query.
+
+    Returns:
+        A dict with the `"current"` and `"peak"` memory usage in bytes.
+    """
+    if torch.cuda.is_available():
+        device_count = torch.cuda.device_count()
+        if device_id >= device_count:
+            raise ValueError(
+                f"Argument `device_id` must be lower than the number of "
+                f"available devices ({device_count}). "
+                f"Received: device_id={device_id}"
+            )
+        return {
+            "current": int(torch.cuda.memory_allocated(device_id)),
+            "peak": int(torch.cuda.max_memory_allocated(device_id)),
+        }
+    if torch.backends.mps.is_available():
+        if device_id != 0:
+            raise ValueError(
+                "There is a single MPS device available, so `device_id` "
+                f"must be 0. Received: device_id={device_id}"
+            )
+        # MPS has no peak counter; `driver_allocated_memory` is the total
+        # memory the driver has reserved from the system, which is an upper
+        # bound on the memory that has been in use.
+        return {
+            "current": int(torch.mps.current_allocated_memory()),
+            "peak": int(torch.mps.driver_allocated_memory()),
+        }
+    raise NotImplementedError(
+        "`get_memory_info` requires a CUDA or MPS device, but the Torch "
+        "backend did not find any. Torch does not report allocator memory "
+        "usage for CPU devices."
+    )

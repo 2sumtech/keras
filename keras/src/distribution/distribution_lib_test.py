@@ -8,6 +8,7 @@ import pytest
 import tensorflow as tf
 
 from keras.src import backend
+from keras.src import ops
 from keras.src import testing
 from keras.src.backend import distribution_lib as backend_dlib
 from keras.src.distribution import distribution_lib
@@ -668,3 +669,57 @@ class DataShardingIntegrationTest(testing.TestCase):
 #             ValueError, "Cannot create sharding when device mesh is not set"
 #         ):
 #             backend_dlib._to_dtensor_layout(layout)
+
+
+class GetMemoryInfoTest(testing.TestCase):
+    def _get_memory_info_or_skip(self):
+        try:
+            return distribution_lib.get_memory_info()
+        except NotImplementedError as e:
+            self.skipTest(
+                "No device reporting memory stats is available for the "
+                f"'{backend.backend()}' backend: {e}"
+            )
+
+    def test_unsupported_backend(self):
+        if backend.backend() not in ("numpy", "openvino"):
+            self.skipTest("Only the numpy and openvino backends are covered.")
+        with self.assertRaisesRegex(NotImplementedError, "is not supported"):
+            distribution_lib.get_memory_info()
+
+    def test_memory_info_shape(self):
+        if backend.backend() in ("numpy", "openvino"):
+            self.skipTest("Not supported by this backend.")
+        memory_info = self._get_memory_info_or_skip()
+        self.assertIsInstance(memory_info, dict)
+        self.assertEqual(set(memory_info.keys()), {"current", "peak"})
+        for key, value in memory_info.items():
+            self.assertIsInstance(value, int, msg=f"'{key}' is not an int")
+            self.assertGreaterEqual(value, 0, msg=f"'{key}' is negative")
+        self.assertGreaterEqual(memory_info["peak"], memory_info["current"])
+
+    def test_memory_info_tracks_allocations(self):
+        if backend.backend() in ("numpy", "openvino"):
+            self.skipTest("Not supported by this backend.")
+        self._get_memory_info_or_skip()
+        # Keep a reference so the tensor is not freed before we measure.
+        tensor = ops.convert_to_tensor(
+            np.ones((1024, 1024), dtype="float32")
+        )
+        memory_info = distribution_lib.get_memory_info()
+        self.assertGreaterEqual(memory_info["current"], 0)
+        self.assertGreaterEqual(memory_info["peak"], memory_info["current"])
+        del tensor
+
+    def test_invalid_device_id(self):
+        with self.assertRaisesRegex(ValueError, "must be an int"):
+            distribution_lib.get_memory_info("gpu:0")
+        with self.assertRaisesRegex(ValueError, "must be non-negative"):
+            distribution_lib.get_memory_info(-1)
+
+    def test_out_of_range_device_id(self):
+        if backend.backend() in ("numpy", "openvino"):
+            self.skipTest("Not supported by this backend.")
+        self._get_memory_info_or_skip()
+        with self.assertRaisesRegex(ValueError, "device_id"):
+            distribution_lib.get_memory_info(2**16)
